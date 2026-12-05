@@ -212,7 +212,7 @@
     @ calculate pcmFiltered = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2);
     mov     r12, r2                @ r12 = resampler.pcmRaw
     add     r12, r12, asr #2       @ r12 = resampler.pcmRaw + (resampler.pcmRaw >> 2)
-    sub     r12, r4, asr #2        @ r12 = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2)
+    sub     r12, r12, r4, asr #2   @ r12 = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2)
     @ clamp filtered PCM data in r12 to [-32768, 32767]
     mov     r14, r12, lsl #16      @ r14 = r12 << 16
     cmp     r12, r14, asr #16      @ shift back and sign-extend r14 and compare with r11. check if r11 fits into signed 16-bit
@@ -265,10 +265,10 @@
     @ calculate pcmFiltered = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2);
     mov     r12, r2                @ r12 = resampler.pcmRaw
     add     r12, r12, asr #2       @ r12 = resampler.pcmRaw + (resampler.pcmRaw >> 2)
-    sub     r12, r4, asr #2        @ r12 = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2)
+    sub     r12, r12, r4, asr #2   @ r12 = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2)
     @ clamp filtered PCM data in r12 to [-32768, 32767]
     mov     r14, r12, lsl #16      @ r14 = r12 << 16
-    cmp     r12, r14, asr #16      @ shift back and sign-extend r14 and compare with r11. check if r11 fits into signed 16-bit
+    cmp     r12, r14, asr #16      @ shift back and sign-extend r14 and compare with r12. check if r12 fits into signed 16-bit
     mvn     r14, #0x8000           @ r14 = 0x7FFF
     eorne   r12, r14, r12, asr #31 @ extract sign bit of r12. xor with r14 and apply to saturate
     mov     r11, r12               @ resampler.pcmHistory[1] = filtered PCM sample
