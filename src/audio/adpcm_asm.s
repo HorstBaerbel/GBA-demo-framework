@@ -155,7 +155,7 @@
     @ Decode one channel of a frame of ADPCM data with resampling
     @ ------------------------------
     @ Input:
-    @ r0: pointer to ADPCM frame data (afterwards points to start of next channel)
+    @ r0: pointer to ADPCM frame data (trashed)
     @ r1: pointer to the 8bit sample buffer (trashed)
     @ r2: resampler channel data (preserved)
     @ r3: number of samples to decode (trashed)
@@ -173,7 +173,7 @@
     @ r12,r14 are scratch registers
     @ ------------------------------
     @ Output:
-    @ r8 = number of samples generated
+    @ r0 = number of samples generated
     push    {r1, lr}
     sub     r3, #1                @ r3 = nr of nibbles to decode (nr of samples - 1)
     @ load first verbatim PCM sample to r4
@@ -285,10 +285,10 @@
     @ calculate: resampler.history[0] - (((resampler.position >> (RESAMPLER_PRECISION - 8)) * diff) >> 8)
     asr     r14, r8, #RESAMPLER_PRECISION - 8
     mul     r14, r12, r14
+    add     r8, r7                 @ resampler.position += resampler.step (moved here to hide mul latency)
     add     r14, r10, r14, asr #8
     mov     r14, r14, asr #8       @ sample >> 8
     strb    r14, [r1], #1          @ store PCM sample
-    add     r8, r7                 @ resampler.position += resampler.step
     cmp     r8, #RESAMPLER_POSITION_ONE
     blt     .adpcm_channel_resample_sample_output
     cmp     r3, #0                 @ more nibbles?
@@ -302,8 +302,8 @@
     add     r3, r2, #RESAMPLER_OFFSET_POSITION
     stmia   r3, {r8, r10, r11}     @ store resampler.position, pcmHistory[0], pcmHistory[1]
 #endif
-    pop     {r8, lr}
-    sub     r8, r1, r8             @ calculate number of samples generated
+    pop     {r0, lr}
+    sub     r0, r1, r0             @ calculate number of samples generated
     bx      lr
 
  .arm
@@ -342,25 +342,25 @@ ADPCMUnCompWrite8bit_8bit:
     cmp     r2, #0             @ check if we want resampling or not
     beq     .adpcm_ucw8_8_normal
 .adpcm_ucw8_8_resample:
-    cmp     r4, #1 @ mono or stereo?
+    cmp     r4, #1             @ mono or stereo?
     bgt     .adpcm_ucw8_8_resample_stereo
     push    {r11}
-    ldr     r1, [r1, #0] @ get first output buffer
+    ldr     r1, [r1, #0]       @ get first output buffer
     bl      .adpcm_ucw8_8_channel_resample @ decode first channel
     pop     {r11}
-    mov     r0, r8 @ number of samples generated returned in r8
     b       .adpcm_ucw8_8_finish
 .adpcm_ucw8_8_resample_stereo:
-    mov     r3, r3, lsr #1 @ divide size of data by two for stereo data
-    push    {r1, r2, r3, r11}
-    ldr     r1, [r1, #0] @ get first output buffer
+    mov     r3, r3, lsr #1     @ divide size of data by two for stereo data
+    push    {r0, r1, r2, r3, r11}
+    ldr     r1, [r1, #0]       @ get first output buffer
     bl      .adpcm_ucw8_8_channel_resample @ decode first channel
-    pop     {r1 - r3}    @ restore r1, r2, r3
-    ldr     r1, [r1, #4] @ get second output buffer
+    pop     {r0 - r3}          @ restore r0, r1, r2, r3
+    add     r0, r0, r3, lsl #1 @ calculate start of second channel frame data
+    ldr     r1, [r1, #4]       @ get second output buffer
     add     r2, #RESAMPLER_SIZEOF_CHANNEL_DATA @ get second resampler data
     bl      .adpcm_ucw8_8_channel_resample @ decode second channel
     pop     {r11}
-    mov     r0, r8, lsl #1 @ number of samples generated returned in r8
+    lsl     r0, #1             @ number of samples generated returned in r8
     b       .adpcm_ucw8_8_finish
 .adpcm_ucw8_8_normal:
 #ifdef ADPCM_DITHER
