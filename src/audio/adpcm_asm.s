@@ -183,6 +183,15 @@
     @ load first index to r5
     ldrb    r5, [r0], #2           @ load lower byte only (index always in [0,88]) and advance
     lsl     r5, #4                 @ convert index to byte offset (8 hwords per index = 16 bytes)
+    @ preload bytes to align ADPCM frame data pointer r0 to word boundary
+    ands    r14, r0, #3            @ find out how many bytes we're off from word boundary
+    ldrne   r6, [r0, -r14]!        @ load nibbles and move r0 to word boundary
+    @ pack nibble count until reload [0-7] into r0 at bit 29-31
+    addne   r0, r0, r14, lsl #32-2 @ pack nibble offset into high bits of data pointer
+    subs    r0, #1 << (32-3)       @ rewind offset by one nibble
+    sublo   r0, #4                 @ move pointer back a word
+    lsls    r14, #3                @ byte offset * 8 = bit offset
+    lsrne   r6, r14                @ shift ADPCM nibbles to correct byte
     @ we can have history from previous calls, but at most one sample,
     @ because we must have output data until resamplerData.position >= RESAMPLER_POSITION_ONE
     @ we can also have no history at all for a first call
@@ -198,10 +207,10 @@
     mov     r11, r4                @ resampler.pcmRaw = current PCM sample
 #endif
     sub     r7, #RESAMPLER_POSITION_ONE
-    b       .adpcm_channel_resample_loop_setup
+    b       .adpcm_channel_resample_loop
 .adpcm_channel_resample_start_below_two:
     cmp     r7, #RESAMPLER_POSITION_ONE
-    blt     .adpcm_channel_resample_loop_setup
+    blt     .adpcm_channel_resample_loop
     @ resampler position >= RESAMPLER_POSITION_ONE (regular frames)
     @ we have one samples in history. add new PCM sample
     mov     r8, r10                @ resampler.pcmHistory[0] = resampler.pcmHistory[1]
@@ -221,24 +230,14 @@
     mov     r10, r4                @ resampler.pcmHistory[1] = unfiltered PCM sample
 #endif
     sub     r7, #RESAMPLER_POSITION_ONE
-.adpcm_channel_resample_loop_setup:
-    @ build byte load operation for patching depending on nr of nibbles
-    add     r14, pc, #.adpcm_channel_resample_byteload - . - 8
-    ldr     r2, =#0x04D06001       @ r2 = 0x04D06001
-    tst     r3, #1                 @ check if nr of nibbles is even
-    orrne   r2, r2, #0x10000000    @ r2 = 0x14D06001 (ldrneb r6, [r0], #1)
-    str     r2, [r14]              @ patch instruction
 .adpcm_channel_resample_loop:
     @ check if we need to decode more input samples or emit output samples
     cmp     r7, #RESAMPLER_POSITION_ONE
     blt     .adpcm_channel_resample_output
-    @ resampler position >= RESAMPLER_POSITION_ONE
-    @ load two ADPCM nibbles to r6 if needed
-    tst     r3, #1
-.adpcm_channel_resample_byteload:
-    nop @ <---- will be patched to:
-        @ ldrneb r6, [r0], #1 for odd r3
-        @ ldreqb r6, [r0], #1 for even r3
+    @ resampler position >= RESAMPLER_POSITION_ONE (need more samples)
+    adds    r0, #1 << 29           @ nibbles in r6 processed += 1 (r0 bit 29-31)
+    @ if r0 has overflowed, we've processed all 8 nibbles from r6. r0's top bits will reset
+    ldrcs   r6, [r0, #4]!          @ if r0 overflowed, load word
     @ decode nibble
     and     r14, r6, #0x07         @ r14 = nibble & 7 
     add     r2, r5, r14, lsl #1    @ r2 = index * 2*8 + (nibble & 7) * 2
@@ -274,7 +273,6 @@
     mov     r10, r4                @ resampler.pcmHistory[1] = unfiltered PCM sample
 #endif
     sub     r7, #RESAMPLER_POSITION_ONE
-    sub     r3, #1                 @ we processed one nibble
 .adpcm_channel_resample_output:
     @ resampler position < RESAMPLER_POSITION_ONE
     sub     r2, r10, r8            @ r2 = diff = resampler.history[1] - resampler.history[0]
@@ -288,7 +286,7 @@
     strb    r14, [r1], #1          @ store PCM sample
     cmp     r7, #RESAMPLER_POSITION_ONE
     blt     .adpcm_channel_resample_sample_output
-    cmp     r3, #0                 @ more nibbles?
+    subs    r3, #1                 @ we processed one nibble. more nibbles?
     bgt     .adpcm_channel_resample_loop
     pop     {r0, r2, lr}
 #ifdef ADPCM_APPLY_HIGH_SHELF
