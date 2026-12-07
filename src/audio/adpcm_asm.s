@@ -159,81 +159,78 @@
     @ r1: pointer to the 8bit sample buffer (trashed)
     @ r2: resampler channel data (preserved)
     @ r3: number of samples to decode (trashed)
-    @ r9: adress of ADPCM_DeltaTable_4bit
+    @ r9: adress of ADPCM_DeltaTable_4bit (preserved)
     @ ------------------------------
     @ In function:
-    @ r2 = PCM raw (if ADPCM_APPLY_HIGH_SHELF)
     @ r4 = current PCM sample
     @ r5 = current ADPCM index * 2*8 (uint16_t * number of tables)
     @ r6 = current ADPCM byte (2*4 bit data)
-    @ r7 = resampler step
-    @ r8 = resampler position
-    @ r10 = PCM history 0
-    @ r11 = PCM history 1
-    @ r12,r14 are scratch registers
+    @ r7 = resampler position
+    @ r8 = PCM history 0
+    @ r10 = PCM history 1
+    @ r11 = PCM raw (if ADPCM_APPLY_HIGH_SHELF)
+    @ r12 = resampler step
+    @ r2,r14 are scratch registers
     @ ------------------------------
     @ Output:
     @ r0 = number of samples generated
-    push    {r1, lr}
-    sub     r3, #1                @ r3 = nr of nibbles to decode (nr of samples - 1)
+    push    {r1, r2, lr}
+    sub     r3, #1                 @ r3 = nr of nibbles to decode (nr of samples - 1)
     @ load first verbatim PCM sample to r4
-    ldrb    r4, [r0], #1          @ load lower byte
-    ldrsb   r14, [r0], #1         @ load higher byte and sign-extend
-    orr     r4, r4, r14, lsl #8   @ combine the two
+    ldrb    r4, [r0], #1           @ load lower byte
+    ldrsb   r14, [r0], #1          @ load higher byte and sign-extend
+    orr     r4, r4, r14, lsl #8    @ combine the two
     @ load first index to r5
-    ldrb    r5, [r0], #2          @ load lower byte only (index always in [0,88]) and advance
-    lsl     r5, #4                @ convert index to byte offset (8 hwords per index = 16 bytes)
+    ldrb    r5, [r0], #2           @ load lower byte only (index always in [0,88]) and advance
+    lsl     r5, #4                 @ convert index to byte offset (8 hwords per index = 16 bytes)
     @ we can have history from previous calls, but at most one sample,
     @ because we must have output data until resamplerData.position >= RESAMPLER_POSITION_ONE
     @ we can also have no history at all for a first call
     @ this means we need at least one new sample here
-    ldmia   r2, {r7, r8, r10, r11} @ load resampler.step, position, pcmHistory[0], pcmHistory[1]
-    cmp     r8, #RESAMPLER_POSITION_TWO
+    ldmia   r2, {r7, r8, r10, r11, r12} @ load resampler.position, pcmHistory[0], pcmHistory[1], pcmRaw, step
+    cmp     r7, #RESAMPLER_POSITION_TWO
     blt     .adpcm_channel_resample_start_below_two
     @ resampler position >= RESAMPLER_POSITION_TWO (initial frame / first call)
     @ we have no samples in history
-    mov     r10, r4                @ resampler.pcmHistory[0] = current PCM sample
-    mov     r11, r4                @ resampler.pcmHistory[1] = current PCM sample
+    mov     r8, r4                 @ resampler.pcmHistory[0] = current PCM sample
+    mov     r10, r4                @ resampler.pcmHistory[1] = current PCM sample
 #ifdef ADPCM_APPLY_HIGH_SHELF
-    push    {r2}
-    mov     r2, r4                 @ resampler.pcmRaw = current PCM sample
+    mov     r11, r4                @ resampler.pcmRaw = current PCM sample
 #endif
-    sub     r8, #RESAMPLER_POSITION_ONE
+    sub     r7, #RESAMPLER_POSITION_ONE
     b       .adpcm_channel_resample_loop_setup
 .adpcm_channel_resample_start_below_two:
-    cmp     r8, #RESAMPLER_POSITION_ONE
+    cmp     r7, #RESAMPLER_POSITION_ONE
     blt     .adpcm_channel_resample_loop_setup
     @ resampler position >= RESAMPLER_POSITION_ONE (regular frames)
     @ we have one samples in history. add new PCM sample
-    mov     r10, r11               @ resampler.pcmHistory[0] = resampler.pcmHistory[1]
+    mov     r8, r10                @ resampler.pcmHistory[0] = resampler.pcmHistory[1]
 #ifdef ADPCM_APPLY_HIGH_SHELF
-    push    {r2}
-    ldr     r2, [r2, #RESAMPLER_OFFSET_PCM_RAW]
     @ calculate pcmFiltered = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2);
-    mov     r12, r2                @ r12 = resampler.pcmRaw
-    add     r12, r12, asr #2       @ r12 = resampler.pcmRaw + (resampler.pcmRaw >> 2)
-    sub     r12, r12, r4, asr #2   @ r12 = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2)
-    @ clamp filtered PCM data in r12 to [-32768, 32767]
-    mov     r14, r12, lsl #16      @ r14 = r12 << 16
-    cmp     r12, r14, asr #16      @ shift back and sign-extend r14 and compare with r11. check if r11 fits into signed 16-bit
+    mov     r2, r11                @ r2 = resampler.pcmRaw
+    add     r2, r2, asr #2         @ r2 = resampler.pcmRaw + (resampler.pcmRaw >> 2)
+    sub     r2, r2, r4, asr #2     @ r2 = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2)
+    @ clamp filtered PCM data in r2 to [-32768, 32767]
+    mov     r14, r2, lsl #16       @ r14 = r2 << 16
+    cmp     r2, r14, asr #16       @ shift back and sign-extend r14 and compare with r10. check if r10 fits into signed 16-bit
     mvn     r14, #0x8000           @ r14 = 0x7FFF
-    eorne   r12, r14, r12, asr #31 @ extract sign bit of r12. xor with r14 and apply to saturate
-    mov     r11, r12               @ resampler.pcmHistory[1] = filtered PCM sample
-    mov     r2, r4                 @ resampler.pcmRaw = unfiltered PCM sample
+    eorne   r2, r14, r2, asr #31   @ extract sign bit of r2. xor with r14 and apply to saturate
+    mov     r10, r2                @ resampler.pcmHistory[1] = filtered PCM sample
+    mov     r11, r4                @ resampler.pcmRaw = unfiltered PCM sample
 #else
-    mov     r11, r4                @ resampler.pcmHistory[1] = unfiltered PCM sample
+    mov     r10, r4                @ resampler.pcmHistory[1] = unfiltered PCM sample
 #endif
-    sub     r8, #RESAMPLER_POSITION_ONE
+    sub     r7, #RESAMPLER_POSITION_ONE
 .adpcm_channel_resample_loop_setup:
     @ build byte load operation for patching depending on nr of nibbles
     add     r14, pc, #.adpcm_channel_resample_byteload - . - 8
-    ldr     r12, =#0x04D06001      @ r12 = 0x04D06001
+    ldr     r2, =#0x04D06001       @ r2 = 0x04D06001
     tst     r3, #1                 @ check if nr of nibbles is even
-    orrne   r12, r12, #0x10000000  @ r12 = 0x14D06001 (ldrneb r6, [r0], #1)
-    str     r12, [r14]             @ patch instruction
+    orrne   r2, r2, #0x10000000    @ r2 = 0x14D06001 (ldrneb r6, [r0], #1)
+    str     r2, [r14]              @ patch instruction
 .adpcm_channel_resample_loop:
     @ check if we need to decode more input samples or emit output samples
-    cmp     r8, #RESAMPLER_POSITION_ONE
+    cmp     r7, #RESAMPLER_POSITION_ONE
     blt     .adpcm_channel_resample_output
     @ resampler position >= RESAMPLER_POSITION_ONE
     @ load two ADPCM nibbles to r6 if needed
@@ -244,8 +241,8 @@
         @ ldreqb r6, [r0], #1 for even r3
     @ decode nibble
     and     r14, r6, #0x07         @ r14 = nibble & 7 
-    add     r12, r5, r14, lsl #1   @ r12 = index * 2*8 + (nibble & 7) * 2
-    ldrh    r12, [r9, r12]         @ load delta to r12
+    add     r2, r5, r14, lsl #1    @ r2 = index * 2*8 + (nibble & 7) * 2
+    ldrh    r2, [r9, r2]           @ load delta to r2
     subs    r14, #3                @ (nibble & 7) - 3
     suble   r5, r5, #2 * 8         @ (nibble & 7) - 3 <= 0 --> index -= 1 (* 2*8)
     addgt   r5, r14, lsl #5        @ (nibble & 7) - 3 >  0 --> index += ((nibble & 7) - 3) * 2 (* 2*8)
@@ -253,56 +250,52 @@
     cmp     r5, r14                @ index > index table size ?
     bichi   r5, r14, r5, asr #31   @ index = clamp(index, 0, index table size)
     lsrs    r6, #4                 @ r6 >>= 4 (shift in next nibble) through carry. Also test if ADPCM value & 8?
-    subcs   r4, r4, r12            @ true  -> pcmData -= delta
-    addcc   r4, r4, r12            @ false -> pcmData += delta
+    subcs   r4, r4, r2             @ true  -> pcmData -= delta
+    addcc   r4, r4, r2             @ false -> pcmData += delta
     @ clamp PCM data in r4 to [-32768, 32767]
-    mov     r12, r4, lsl #16       @ r12 = r4 << 16
-    cmp     r4, r12, asr #16       @ shift back and sign-extend r12 and compare with r4. check if r4 fits into signed 16-bit
+    mov     r2, r4, lsl #16        @ r2 = r4 << 16
+    cmp     r4, r2, asr #16        @ shift back and sign-extend r2 and compare with r4. check if r4 fits into signed 16-bit
     mvn     r14, #0x8000           @ r14 = 0x7FFF
     eorne   r4, r14, r4, asr #31   @ extract sign bit of r4. xor with r14 and apply to saturate
-    mov     r10, r11               @ resampler.pcmHistory[0] = resampler.pcmHistory[1]
+    mov     r8, r10                @ resampler.pcmHistory[0] = resampler.pcmHistory[1]
 #ifdef ADPCM_APPLY_HIGH_SHELF
     @ calculate pcmFiltered = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2);
-    mov     r12, r2                @ r12 = resampler.pcmRaw
-    add     r12, r12, asr #2       @ r12 = resampler.pcmRaw + (resampler.pcmRaw >> 2)
-    sub     r12, r12, r4, asr #2   @ r12 = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2)
-    @ clamp filtered PCM data in r12 to [-32768, 32767]
-    mov     r14, r12, lsl #16      @ r14 = r12 << 16
-    cmp     r12, r14, asr #16      @ shift back and sign-extend r14 and compare with r12. check if r12 fits into signed 16-bit
+    mov     r2, r11                @ r2 = resampler.pcmRaw
+    add     r2, r2, asr #2         @ r2 = resampler.pcmRaw + (resampler.pcmRaw >> 2)
+    sub     r2, r2, r4, asr #2     @ r2 = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2)
+    @ clamp filtered PCM data in r2 to [-32768, 32767]
+    mov     r14, r2, lsl #16       @ r14 = r2 << 16
+    cmp     r2, r14, asr #16       @ shift back and sign-extend r14 and compare with r2. check if r2 fits into signed 16-bit
     mvn     r14, #0x8000           @ r14 = 0x7FFF
-    eorne   r12, r14, r12, asr #31 @ extract sign bit of r12. xor with r14 and apply to saturate
-    mov     r11, r12               @ resampler.pcmHistory[1] = filtered PCM sample
-    mov     r2, r4                 @ resampler.pcmRaw = unfiltered PCM sample
+    eorne   r2, r14, r2, asr #31   @ extract sign bit of r2. xor with r14 and apply to saturate
+    mov     r10, r2                @ resampler.pcmHistory[1] = filtered PCM sample
+    mov     r11, r4                @ resampler.pcmRaw = unfiltered PCM sample
 #else
-    mov     r11, r4                @ resampler.pcmHistory[1] = unfiltered PCM sample
+    mov     r10, r4                @ resampler.pcmHistory[1] = unfiltered PCM sample
 #endif
-    sub     r8, #RESAMPLER_POSITION_ONE
+    sub     r7, #RESAMPLER_POSITION_ONE
     sub     r3, #1                 @ we processed one nibble
 .adpcm_channel_resample_output:
     @ resampler position < RESAMPLER_POSITION_ONE
-    sub     r12, r11, r10          @ r12 = diff = resampler.history[1] - resampler.history[0]
+    sub     r2, r10, r8            @ r2 = diff = resampler.history[1] - resampler.history[0]
 .adpcm_channel_resample_sample_output:
     @ calculate: resampler.history[0] - (((resampler.position >> (RESAMPLER_PRECISION - 8)) * diff) >> 8)
-    asr     r14, r8, #RESAMPLER_PRECISION - 8
-    mul     r14, r12, r14
-    add     r8, r7                 @ resampler.position += resampler.step (moved here to hide mul latency)
-    add     r14, r10, r14, asr #8
+    asr     r14, r7, #RESAMPLER_PRECISION - 8
+    mul     r14, r2, r14
+    add     r7, r12                @ resampler.position += resampler.step (moved here to hide mul latency)
+    add     r14, r8, r14, asr #8
     mov     r14, r14, asr #8       @ sample >> 8
     strb    r14, [r1], #1          @ store PCM sample
-    cmp     r8, #RESAMPLER_POSITION_ONE
+    cmp     r7, #RESAMPLER_POSITION_ONE
     blt     .adpcm_channel_resample_sample_output
     cmp     r3, #0                 @ more nibbles?
     bgt     .adpcm_channel_resample_loop
+    pop     {r0, r2, lr}
 #ifdef ADPCM_APPLY_HIGH_SHELF
-    mov     r12, r2
-    pop     {r2}
-    add     r3, r2, #RESAMPLER_OFFSET_POSITION
-    stmia   r3, {r8, r10, r11, r12} @ store resampler.position, pcmHistory[0], pcmHistory[1], pcmRaw
+    stmia   r2, {r7, r8, r10, r11} @ store resampler.position, pcmHistory[0], pcmHistory[1], pcmRaw
 #else
-    add     r3, r2, #RESAMPLER_OFFSET_POSITION
-    stmia   r3, {r8, r10, r11}     @ store resampler.position, pcmHistory[0], pcmHistory[1]
+    stmia   r2, {r7, r8, r10}      @ store resampler.position, pcmHistory[0], pcmHistory[1]
 #endif
-    pop     {r0, lr}
     sub     r0, r1, r0             @ calculate number of samples generated
     bx      lr
 
@@ -316,7 +309,7 @@
  .section .iwram, "ax", %progbits
 #endif
 ADPCMUnCompWrite8bit_8bit:
-    @ Decode a frame of ADPCM data
+    @ Decode a frame of 4-bit ADPCM data
     @ r0: pointer to ADPCM frame data (trashed)
     @ r1: pointer to the 8bit sample buffer(s) (trashed)
     @ r2: pointer to resampler data, if resampling enabled, or nullptr
@@ -351,11 +344,12 @@ ADPCMUnCompWrite8bit_8bit:
     b       .adpcm_ucw8_8_finish
 .adpcm_ucw8_8_resample_stereo:
     mov     r3, r3, lsr #1     @ divide size of data by two for stereo data
-    push    {r0, r1, r2, r3, r11}
+    push    {r0, r1, r3, r11}
     ldr     r1, [r1, #0]       @ get first output buffer
     bl      .adpcm_ucw8_8_channel_resample @ decode first channel
-    pop     {r0 - r3}          @ restore r0, r1, r2, r3
-    add     r0, r0, r3, lsl #1 @ calculate start of second channel frame data
+    pop     {r0, r1, r3}
+    add     r0, r0, r3, lsr #1 @ 2nd frame = 1st frame + ceil((samples - 1) / 2) + 4
+    add     r0, #4
     ldr     r1, [r1, #4]       @ get second output buffer
     add     r2, #RESAMPLER_SIZEOF_CHANNEL_DATA @ get second resampler data
     bl      .adpcm_ucw8_8_channel_resample @ decode second channel
