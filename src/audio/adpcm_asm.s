@@ -26,7 +26,7 @@
     @ r0: pointer to ADPCM frame data (afterwards points to start of next channel)
     @ r1: pointer to the 8bit sample buffer (trashed)
     @ r2: number of samples to decode (trashed)
-    @ r8: 0x7FFFFFFF
+    @ r8: 0x7FFF (sample clip mask)
     @ r9: adress of ADPCM_DeltaTable_4bit
     @ r10: adress of ADPCM_IndexTable_4bit
     @ r11: last_dither (if dithering enabled)
@@ -160,6 +160,7 @@
     @ r2: resampler channel data (preserved)
     @ r3: number of samples to decode (trashed)
     @ r9: adress of ADPCM_DeltaTable_4bit (preserved)
+    @ r12: 0x7FFF (sample clip mask)
     @ ------------------------------
     @ In function:
     @ r4 = current PCM sample
@@ -169,7 +170,6 @@
     @ r8 = PCM history
     @ r10 = PCM raw (if ADPCM_APPLY_HIGH_SHELF)
     @ r11 = resampler step
-    @ r12 = sample clip mask
     @ r2,r14 are scratch registers
     @ ------------------------------
     @ Output:
@@ -192,8 +192,6 @@
     sublo   r0, #4                 @ move pointer back a word
     lsls    r14, #3                @ r14 = byte offset * 8 = bit offset
     lsrne   r6, r14                @ shift ADPCM nibbles to correct byte
-    @ set up clip mask
-    mvn     r12, #0x8000           @ r12 = 0x7FFF
     @ we can have history from previous calls, but at most one sample,
     @ because we must have output data until resamplerData.position >= RESAMPLER_POSITION_ONE
     @ we can also have no history at all for a first call
@@ -216,8 +214,7 @@
     @ we have one samples in history. add new PCM sample
 #ifdef ADPCM_APPLY_HIGH_SHELF
     @ calculate pcmFiltered = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2);
-    mov     r2, r10                @ r2 = resampler.pcmRaw
-    add     r2, r2, asr #2         @ r2 = resampler.pcmRaw + (resampler.pcmRaw >> 2)
+    add     r2, r10, r10, asr #2   @ r2 = resampler.pcmRaw + (resampler.pcmRaw >> 2)
     sub     r2, r2, r4, asr #2     @ r2 = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2)
     mov     r10, r4                @ resampler.pcmRaw = unfiltered PCM sample
     @ clamp filtered PCM data in r2 to [-32768, 32767]
@@ -236,8 +233,8 @@
     @ decode nibble
     mov     r8, r4                 @ resampler.pcmHistory = pcmData
     and     r14, r6, #0x07         @ r14 = nibble & 7 
-    add     r2, r5, r14, lsl #1    @ r2 = index * 2*8 + (nibble & 7) * 2
-    ldrh    r2, [r9, r2]           @ load delta to r2
+    add     r4, r5, r14, lsl #1    @ r4 = index * 2*8 + (nibble & 7) * 2
+    ldrh    r4, [r9, r4]           @ r4 = delta from table
     subs    r14, #3                @ (nibble & 7) - 3
     suble   r5, r5, #2 * 8         @ (nibble & 7) - 3 <= 0 --> index -= 1 (* 2*8)
     addgt   r5, r14, lsl #5        @ (nibble & 7) - 3 >  0 --> index += ((nibble & 7) - 3) * 2 (* 2*8)
@@ -245,16 +242,15 @@
     cmp     r5, r14                @ index > index table size ?
     bichi   r5, r14, r5, asr #31   @ index = clamp(index, 0, index table size)
     lsrs    r6, #4                 @ r6 >>= 4 (shift in next nibble) through carry. Also test if ADPCM value & 8?
-    subcs   r4, r4, r2             @ true  -> pcmData -= delta
-    addcc   r4, r4, r2             @ false -> pcmData += delta
+    subcs   r4, r8, r4             @ true  -> pcmData -= delta
+    addcc   r4, r8, r4             @ false -> pcmData += delta
     @ clamp PCM data in r4 to [-32768, 32767]
-    mov     r2, r4, lsl #16        @ r2 = r4 << 16
-    cmp     r4, r2, asr #16        @ shift back and sign-extend r2 and compare with r4. check if r4 fits into signed 16-bit
+    mov     r14, r4, lsl #16       @ r14 = r4 << 16
+    cmp     r4, r14, asr #16       @ shift back and sign-extend r14 and compare with r4. check if r4 fits into signed 16-bit
     eorne   r4, r12, r4, asr #31   @ extract sign bit of r4. xor with r12 and apply to saturate
 #ifdef ADPCM_APPLY_HIGH_SHELF
     @ calculate pcmFiltered = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2);
-    mov     r2, r10                @ r2 = resampler.pcmRaw
-    add     r2, r2, asr #2         @ r2 = resampler.pcmRaw + (resampler.pcmRaw >> 2)
+    add     r2, r10, r10, asr #2   @ r2 = resampler.pcmRaw + (resampler.pcmRaw >> 2)
     sub     r2, r2, r4, asr #2     @ r2 = resampler.pcmRaw + (resampler.pcmRaw >> 2) - (pcmData >> 2)
     mov     r10, r4                @ resampler.pcmRaw = unfiltered PCM sample
     @ clamp filtered PCM data in r2 to [-32768, 32767]
@@ -306,7 +302,6 @@ ADPCMUnCompWrite8bit_8bit:
     @ returns: number of generated samples in r0
     push    {r4 - r10, lr}
     @ store constants
-    ldr     r8, =#0x7FFF       @ used for clamping PCM data
     ldr     r9, =ADPCM_DeltaTable_4bit
     ldr     r10, =ADPCM_IndexTable_4bit
     @ load first header half-word to r4
@@ -323,6 +318,7 @@ ADPCMUnCompWrite8bit_8bit:
     cmp     r2, #0             @ check if we want resampling or not
     beq     .adpcm_ucw8_8_normal
 .adpcm_ucw8_8_resample:
+    mvn     r12, #0x8000       @ r12 = 0x7FFF (sample clip mask)
     cmp     r4, #1             @ mono or stereo?
     bgt     .adpcm_ucw8_8_resample_stereo
     push    {r11}
@@ -351,22 +347,23 @@ ADPCMUnCompWrite8bit_8bit:
     ldr     r5, =ADPCM_DitherState
     ldmia   r5, {r11, r12} @ load r11 = last_dither, r12 = dither
 #endif
-    cmp     r4, #1 @ mono or stereo?
+    mvn     r8, #0x8000    @ r8 = 0x7FFF (sample clip mask)
+    cmp     r4, #1         @ mono or stereo?
     bgt     .adpcm_ucw8_8_normal_stereo
-    mov     r2, r3 @ move sample count to r2
+    mov     r2, r3         @ move sample count to r2
     push    {r2}
-    ldr     r1, [r1, #0] @ get first output buffer
+    ldr     r1, [r1, #0]   @ get first output buffer
     bl      .adpcm_ucw8_8_channel_decode @ decode first channel
     pop     {r0}
     b       .adpcm_ucw8_8_normal_finish
 .adpcm_ucw8_8_normal_stereo:
     mov     r2, r3, lsr #1 @ divide size of data by two for stereo data and move to r2
     push    {r1, r2}
-    ldr     r1, [r1, #0] @ get first output buffer
+    ldr     r1, [r1, #0]   @ get first output buffer
     bl      .adpcm_ucw8_8_channel_decode @ decode first channel
-    ldr     r1, [sp, #0] @ restore r1
-    ldr     r2, [sp, #4] @ restore number of samples
-    ldr     r1, [r1, #4] @ get second output buffer
+    ldr     r1, [sp, #0]   @ restore r1
+    ldr     r2, [sp, #4]   @ restore number of samples
+    ldr     r1, [r1, #4]   @ get second output buffer
     bl      .adpcm_ucw8_8_channel_decode @ decode second channel
     pop     {r1}
     pop     {r0}
