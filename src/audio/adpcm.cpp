@@ -100,8 +100,7 @@ namespace Audio
         if (resamplerData.position >= RESAMPLER_POSITION_TWO)
         {
             // no samples for a first call
-            resamplerData.pcmHistory[0] = pcmData;
-            resamplerData.pcmHistory[1] = pcmData;
+            resamplerData.pcmHistory = pcmData;
 #ifdef ADPCM_APPLY_HIGH_SHELF
             resamplerData.pcmRaw = pcmData;
 #endif
@@ -110,18 +109,14 @@ namespace Audio
         else if (resamplerData.position >= RESAMPLER_POSITION_ONE)
         {
             // one sample from previous call
-            // move new PCM data to resampler history
-            resamplerData.pcmHistory[0] = resamplerData.pcmHistory[1];
 #ifdef ADPCM_APPLY_HIGH_SHELF
-            // apply high-shelf filter
+            // apply high-shelf filter and store sample
             auto pcmFiltered = resamplerData.pcmRaw + (resamplerData.pcmRaw >> 2) - (pcmData >> 2);
+            resamplerData.pcmRaw = pcmData;
             // clamp filtered PCM data to [-32768, 32767]
             pcmFiltered = pcmFiltered < -32768 ? -32768 : pcmFiltered;
             pcmFiltered = pcmFiltered > 32767 ? 32767 : pcmFiltered;
-            resamplerData.pcmHistory[1] = pcmFiltered;
-            resamplerData.pcmRaw = pcmData;
-#else
-            resamplerData.pcmHistory[1] = pcmData;
+            pcmData = pcmFiltered;
 #endif
             resamplerData.position -= RESAMPLER_POSITION_ONE;
         }
@@ -145,6 +140,7 @@ namespace Audio
                     nibbles = *data8++;
                 }
                 // decode nibble
+                resamplerData.pcmHistory = pcmData;
                 uint32_t delta = ADPCM_DeltaTable_4bit[index][nibbles & 0x07];
                 pcmData += (nibbles & 8) ? -delta : delta;
                 index += ADPCM_IndexTable_4bit[nibbles & 0x07];
@@ -155,21 +151,17 @@ namespace Audio
                 ADPCM_DitherState[0] = ADPCM_DitherState[1] >> ADPCM_DITHER_SHIFT;
                 ADPCM_DitherState[1] = ((ADPCM_DitherState[1] << 4) - ADPCM_DitherState[1]) ^ 1;
 #endif
-                // move new PCM data to resampler history
-                resamplerData.pcmHistory[0] = resamplerData.pcmHistory[1];
-#ifdef ADPCM_APPLY_HIGH_SHELF
-                // apply high-shelf filter
-                auto pcmFiltered = resamplerData.pcmRaw + (resamplerData.pcmRaw >> 2) - (pcmData >> 2);
-                // clamp filtered PCM data to [-32768, 32767]
-                pcmFiltered = pcmFiltered < -32768 ? -32768 : pcmFiltered;
-                pcmFiltered = pcmFiltered > 32767 ? 32767 : pcmFiltered;
-                resamplerData.pcmHistory[1] = pcmFiltered;
-                resamplerData.pcmRaw = pcmData;
-#else
                 // clamp PCM data to [-32768, 32767]
                 pcmData = pcmData < -32768 ? -32768 : pcmData;
                 pcmData = pcmData > 32767 ? 32767 : pcmData;
-                resamplerData.pcmHistory[1] = pcmData;
+#ifdef ADPCM_APPLY_HIGH_SHELF
+                // apply high-shelf filter and store sample
+                auto pcmFiltered = resamplerData.pcmRaw + (resamplerData.pcmRaw >> 2) - (pcmData >> 2);
+                resamplerData.pcmRaw = pcmData;
+                // clamp filtered PCM data to [-32768, 32767]
+                pcmFiltered = pcmFiltered < -32768 ? -32768 : pcmFiltered;
+                pcmFiltered = pcmFiltered > 32767 ? 32767 : pcmFiltered;
+                pcmData = pcmFiltered;
 #endif
                 resamplerData.position -= RESAMPLER_POSITION_ONE;
                 // move next nibble into position
@@ -180,8 +172,8 @@ namespace Audio
             while (resamplerData.position < RESAMPLER_POSITION_ONE)
             {
                 // linear interpolation of samples
-                int32_t diff = static_cast<int32_t>(resamplerData.pcmHistory[1]) - static_cast<int32_t>(resamplerData.pcmHistory[0]);
-                int32_t sample = static_cast<int32_t>(resamplerData.pcmHistory[0]) + ((diff * (resamplerData.position >> (RESAMPLER_PRECISION - 8))) >> 8);
+                int32_t diff = pcmData - resamplerData.pcmHistory;
+                int32_t sample = resamplerData.pcmHistory + ((diff * (resamplerData.position >> (RESAMPLER_PRECISION - 8))) >> 8);
                 resamplerData.position += resamplerData.step;
                 // write to output buffer
 #ifdef ADPCM_ROUNDING
