@@ -163,6 +163,7 @@
     @ r9: adress of ADPCM_DeltaTable_4bit (preserved)
     @ ------------------------------
     @ In function:
+    @ r2 = size of ADPCM index table
     @ r4 = current PCM sample
     @ r5 = current ADPCM index * 2*8 (uint16_t * number of tables)
     @ r6 = current ADPCM byte (2*4 bit data)
@@ -170,33 +171,34 @@
     @ r10 = PCM history
     @ r11 = PCM raw (if ADPCM_APPLY_HIGH_SHELF)
     @ r12 = resampler step
-    @ r2,r14 are scratch registers
+    @ r14 is a scratch registers
     @ ------------------------------
     @ Output:
     @ r0 = number of samples generated
     push    {r1, r2, lr}
-    sub     r3, #1                 @ r3 = nr of nibbles to decode (nr of samples - 1)
+    sub     r3, #1                  @ r3 = nr of nibbles to decode (nr of samples - 1)
     @ load first verbatim PCM sample to r4
-    ldrb    r4, [r0], #1           @ load lower byte
-    ldrsb   r14, [r0], #1          @ load higher byte and sign-extend
-    orr     r4, r4, r14, lsl #8    @ combine the two
+    ldrb    r4, [r0], #1            @ load lower byte
+    ldrsb   r14, [r0], #1           @ load higher byte and sign-extend
+    orr     r4, r4, r14, lsl #8     @ combine the two
     @ load first index to r5
-    ldrb    r5, [r0], #2           @ load lower byte only (index always in [0,88]) and advance
-    lsl     r5, #4                 @ convert index to byte offset (8 hwords per index = 16 bytes)
+    ldrb    r5, [r0], #2            @ load lower byte only (index always in [0,88]) and advance
+    lsl     r5, #4                  @ convert index to byte offset (8 hwords per index = 16 bytes)
     @ preload bytes to align ADPCM frame data pointer r0 to word boundary
-    ands    r14, r0, #3            @ find out how many bytes we're off from word boundary
-    ldrne   r6, [r0, -r14]!        @ load nibbles and move r0 to word boundary
+    ands    r14, r0, #3             @ find out how many bytes we're off from word boundary
+    ldrne   r6, [r0, -r14]!         @ load nibbles and move r0 to word boundary
     @ pack nibble count until reload [0-7] into r0 at bit 29-31
-    addne   r0, r0, r14, lsl #32-2 @ pack nibble offset into high bits of data pointer
-    subs    r0, #1 << (32-3)       @ rewind offset by one nibble
-    sublo   r0, #4                 @ move pointer back a word
-    lsls    r14, #3                @ r14 = byte offset * 8 = bit offset
-    lsrne   r6, r14                @ shift ADPCM nibbles to correct byte
+    addne   r0, r0, r14, lsl #32-2  @ pack nibble offset into high bits of data pointer
+    subs    r0, #1 << (32-3)        @ rewind offset by one nibble
+    sublo   r0, #4                  @ move pointer back a word
+    lsls    r14, #3                 @ r14 = nibble byte offset * 8 = nibble bit offset
+    lsrne   r6, r14                 @ shift ADPCM nibbles to correct byte
+    ldmia   r2, {r7, r10, r11, r12} @ load resampler.position, pcmHistory, pcmRaw, step
+    mov     r2, #2 * 8 * 88         @ load size of index table
     @ we can have history from previous calls, but at most one sample,
     @ because we must have output data until resamplerData.position >= RESAMPLER_POSITION_ONE
     @ we can also have no history at all for a first call
     @ this means we need at least one new sample here
-    ldmia   r2, {r7, r10, r11, r12} @ load resampler.position, pcmHistory, pcmRaw, step
     cmp     r7, #RESAMPLER_POSITION_TWO
     blt     .adpcm_channel_resample_start_below_two
     @ resampler position >= RESAMPLER_POSITION_TWO (initial frame / first call)
@@ -242,9 +244,8 @@
     subs    r14, #3                @ (nibble & 7) - 3
     suble   r5, r5, #2 * 8         @ (nibble & 7) - 3 <= 0 --> index -= 1 (* 2*8)
     addgt   r5, r14, lsl #5        @ (nibble & 7) - 3 >  0 --> index += ((nibble & 7) - 3) * 2 (* 2*8)
-    mov     r14, #2 * 8 * 88       @ load size of index table
-    cmp     r5, r14                @ index > index table size ?
-    bichi   r5, r14, r5, asr #31   @ index = clamp(index, 0, index table size)
+    cmp     r5, r2                 @ index > index table size ?
+    bichi   r5, r2, r5, asr #31    @ index = clamp(index, 0, index table size)
     lsrs    r6, #4                 @ r6 >>= 4 (shift in next nibble) through carry. Also test if ADPCM value & 8?
     subcs   r4, r10, r4            @ true  -> pcmData -= delta
     addcc   r4, r10, r4            @ false -> pcmData += delta
@@ -265,17 +266,18 @@
     sub     r7, #RESAMPLER_POSITION_ONE
 .adpcm_channel_resample_output:
     @ resampler position < RESAMPLER_POSITION_ONE
-    sub     r2, r4, r10            @ r2 = diff = pcmData - resampler.pcmHistory
+    sub     r4, r10                @ r4 = diff = pcmData - resampler.pcmHistory
 .adpcm_channel_resample_sample_output:
     @ calculate: resampler.pcmHistory - (((resampler.position >> (RESAMPLER_PRECISION - 8)) * diff) >> 8)
     asr     r14, r7, #RESAMPLER_PRECISION - 8
-    mul     r14, r2, r14
+    mul     r14, r4, r14
     add     r7, r12                @ resampler.position += resampler.step (moved here to hide mul latency)
     add     r14, r10, r14, asr #8
     mov     r14, r14, asr #8       @ sample >> 8
     strb    r14, [r1], #1          @ store PCM sample
     cmp     r7, #RESAMPLER_POSITION_ONE
     blt     .adpcm_channel_resample_sample_output
+    add     r4, r10                @ r4 = pcmData = diff + resampler.pcmHistory
     subs    r3, #1                 @ we processed one nibble. more nibbles?
     bgt     .adpcm_channel_resample_loop
     pop     {r0, r2, lr}
