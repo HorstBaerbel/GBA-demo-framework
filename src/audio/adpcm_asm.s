@@ -302,7 +302,7 @@ ADPCMUnCompWrite8bit_8bit:
     @ returns: number of generated samples in r0
     push    {r4 - r10, lr}
     @ store constants
-    ldr     r8, =0x8000        @ r8 = 0x7FFF (sample clip mask)
+    ldr     r8, =0x7FFF        @ r8 = 0x7FFF (sample clip mask)
     ldr     r9, =ADPCM_DeltaTable_4bit
     ldr     r10, =ADPCM_IndexTable_4bit
     @ load first header half-word to r4
