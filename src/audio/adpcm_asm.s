@@ -163,10 +163,10 @@
     @ r9: adress of ADPCM_DeltaTable_4bit (preserved)
     @ ------------------------------
     @ In function:
-    @ r2 = size of ADPCM index table
+    @ r2 = size of ADPCM index table (2*8*88)
     @ r4 = current PCM sample
     @ r5 = current ADPCM index * 2*8 (uint16_t * number of tables)
-    @ r6 = current ADPCM byte (2*4 bit data)
+    @ r6 = current ADPCM word (8*4 bit data)
     @ r7 = resampler position
     @ r10 = PCM history
     @ r11 = PCM raw (if ADPCM_APPLY_HIGH_SHELF)
@@ -242,8 +242,8 @@
     add     r4, r5, r14, lsl #1    @ r4 = index * 2*8 + (nibble & 7) * 2
     ldrh    r4, [r9, r4]           @ r4 = delta from table
     subs    r14, #3                @ (nibble & 7) - 3
-    suble   r5, r5, #2 * 8         @ (nibble & 7) - 3 <= 0 --> index -= 1 (* 2*8)
-    addgt   r5, r14, lsl #5        @ (nibble & 7) - 3 >  0 --> index += ((nibble & 7) - 3) * 2 (* 2*8)
+    subls   r5, #2 * 8             @ (nibble & 7) - 3 <= 0 --> index -= 1 (* 2*8)
+    addhi   r5, r5, r14, lsl #5    @ (nibble & 7) - 3 >  0 --> index += ((nibble & 7) - 3) * 2 (* 2*8)
     cmp     r5, r2                 @ index > index table size ?
     bichi   r5, r2, r5, asr #31    @ index = clamp(index, 0, index table size)
     lsrs    r6, #4                 @ r6 >>= 4 (shift in next nibble) through carry. Also test if ADPCM value & 8?
