@@ -69,11 +69,11 @@ namespace Audio
     }
 
     /// @brief Decode one channel of ADPCM data while resampling
-    /// Applies a 2-tap FIR 3.5dB high-shelf filter to counter the "muffling" of the audio
+    /// Applies a 2-tap FIR 3.52dB high-shelf filter to counter the "muffling" of the audio
     /// y[n] = x[n-1] * a0 + x[n] * a1
     /// Gain = [high gain]
     /// a0 = 0.5 * (1 + Gain), a1 = 0.5 * (1 - Gain)
-    /// Gain = 10^(x/20) -> 10^(6/20)
+    /// Gain = 10^(x/20) -> 10^(3.52/20)
     /// Thus @ 3.5dB:
     /// a0 = 1.25, a1 = -0.25
     /// @param data8 Input ADPCM data (pointer modified)
