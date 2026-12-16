@@ -211,7 +211,7 @@
     b       .adpcm_channel_resample_loop
 .adpcm_channel_resample_start_below_two:
     cmp     r7, #RESAMPLER_POSITION_ONE
-    blt     .adpcm_channel_resample_loop
+    blt     .adpcm_channel_resample_output
     @ resampler position >= RESAMPLER_POSITION_ONE (regular frames)
     @ we have one samples in history. add new PCM sample
 #ifdef ADPCM_APPLY_HIGH_SHELF
@@ -225,11 +225,12 @@
     eorne   r4, r8, r4, asr #31    @ extract sign bit of r4. xor with r8 and apply to saturate
 #endif
     sub     r7, #RESAMPLER_POSITION_ONE
+    @ we have pending output samples that need to be interpolated first
+    b       .adpcm_channel_resample_output
 .adpcm_channel_resample_loop:
-    @ check if we need to decode more input samples or emit output samples
-    cmp     r7, #RESAMPLER_POSITION_ONE
-    blt     .adpcm_channel_resample_output
     @ resampler position >= RESAMPLER_POSITION_ONE (need more samples)
+    subs    r3, #1                 @ consume one nibble; no nibbles left -> done
+    blo     .adpcm_channel_resample_exit
     adds    r0, #1 << 29           @ nibbles in r6 processed += 1 (r0 bits 29-31)
     ldrcs   r6, [r0, #4]!          @ if r0 overflowed, we've processed all 8 nibbles from r6. r0's top bits will reset. load word
     @ decode nibble
@@ -263,7 +264,11 @@
     cmp     r4, r14, asr #16       @ shift back and sign-extend r14 and compare with r4. check if r4 fits into signed 16-bit
     eorne   r4, r8, r4, asr #31    @ extract sign bit of r4. xor with r8 and apply to saturate
 #endif
+
     sub     r7, #RESAMPLER_POSITION_ONE
+    @ emit output samples while position < ONE (fall through), else decode more
+    cmp     r7, #RESAMPLER_POSITION_ONE
+    bge     .adpcm_channel_resample_loop
 .adpcm_channel_resample_output:
     @ resampler position < RESAMPLER_POSITION_ONE
     sub     r4, r10                @ r4 = diff = pcmData - resampler.pcmHistory
@@ -277,9 +282,14 @@
     strb    r14, [r1], #1          @ store PCM sample
     cmp     r7, #RESAMPLER_POSITION_ONE
     blt     .adpcm_channel_resample_sample_output
+#ifdef ADPCM_APPLY_HIGH_SHELF
+    @ r4 (filtered PCM) is dead here: the next decode reloads pcmHistory from r11
+    b       .adpcm_channel_resample_loop
+#else
     add     r4, r10                @ r4 = pcmData = diff + resampler.pcmHistory
-    subs    r3, #1                 @ we processed one nibble. more nibbles?
-    bgt     .adpcm_channel_resample_loop
+    b       .adpcm_channel_resample_loop
+#endif
+.adpcm_channel_resample_exit:
     pop     {r0, r2, lr}
 #ifdef ADPCM_APPLY_HIGH_SHELF
     stmia   r2, {r7, r10, r11}     @ store resampler.position, pcmHistory, pcmRaw
