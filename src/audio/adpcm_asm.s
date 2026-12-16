@@ -264,11 +264,10 @@
     cmp     r4, r14, asr #16       @ shift back and sign-extend r14 and compare with r4. check if r4 fits into signed 16-bit
     eorne   r4, r8, r4, asr #31    @ extract sign bit of r4. xor with r8 and apply to saturate
 #endif
-
     sub     r7, #RESAMPLER_POSITION_ONE
     @ emit output samples while position < ONE (fall through), else decode more
-    cmp     r7, #RESAMPLER_POSITION_ONE
-    bge     .adpcm_channel_resample_loop
+    cmp     r7, #RESAMPLER_POSITION_ONE  @ OPTIMIZATION: remove if step < 1
+    bge     .adpcm_channel_resample_loop @ OPTIMIZATION: remove if step < 1
 .adpcm_channel_resample_output:
     @ resampler position < RESAMPLER_POSITION_ONE
     sub     r4, r10                @ r4 = diff = pcmData - resampler.pcmHistory
