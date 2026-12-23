@@ -13,10 +13,10 @@ namespace Audio
     /// @brief Stores resampler data for linear audio resampling and filtering
     struct LinearResamplerChannelData
     {
-        int32_t position;      // current interpolated sample position in Q14.18 format (good up to 262144 Hz sample rate)
-        int32_t pcmHistory;    // history of two previous filtered 16-bit PCM samples
-        int32_t pcmRaw;        // previous unfiltered PCM sample
-        int32_t step;          // input sample rate / output sample rate in Q14.18 format (good up to 262144 Hz sample rate)
+        int32_t position;   // current interpolated sample position in Q14.18 format (good up to 262144 Hz sample rate)
+        int32_t pcmHistory; // history of previous filtered 16-bit PCM sample
+        int32_t pcmRaw;     // previous unfiltered PCM sample
+        int32_t step;       // input sample rate / output sample rate in Q14.18 format (good up to 262144 Hz sample rate)
     } __attribute__((aligned(4)));
 
     /// @brief Resampler data for stereo samples

@@ -10,7 +10,15 @@ namespace Audio
     // #define ADPCM_DITHER  // Uncomment to apply dithering to PCM data
     static constexpr uint32_t ADPCM_DITHER_SHIFT = 24;
 
-    // #define ADPCM_APPLY_HIGH_SHELF // Uncomment to apply 3.5dB high-shelf filter before resampling
+    // Applies a 2-tap FIR 3.52dB high-shelf filter before resampling
+    // to counter the "muffling" of the audio due to upsampling:
+    // y[n] = x[n-1] * a0 + x[n] * a1
+    // Gain = [high gain] (adjust with ADPCM_HIGH_SHELF_SHIFT)
+    // a0 = 0.5 * (1 + Gain), a1 = 0.5 * (1 - Gain)
+    // Gain = 10^(x/20) -> 10^(3.52/20)
+    // Thus @ 3.5dB:
+    // a0 = 1.25, a1 = -0.25
+    // #define ADPCM_APPLY_HIGH_SHELF
 
     /// @brief Decode one channel of ADPCM data
     /// @param data8 Input ADPCM data (pointer modified)
@@ -69,13 +77,6 @@ namespace Audio
     }
 
     /// @brief Decode one channel of ADPCM data while resampling
-    /// Applies a 2-tap FIR 3.52dB high-shelf filter to counter the "muffling" of the audio
-    /// y[n] = x[n-1] * a0 + x[n] * a1
-    /// Gain = [high gain]
-    /// a0 = 0.5 * (1 + Gain), a1 = 0.5 * (1 - Gain)
-    /// Gain = 10^(x/20) -> 10^(3.52/20)
-    /// Thus @ 3.5dB:
-    /// a0 = 1.25, a1 = -0.25
     /// @param data8 Input ADPCM data (pointer modified)
     /// @param dst8 Output sample buffer
     /// @param nrOfNibbles Number of ADPCM nibbles to decode

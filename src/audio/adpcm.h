@@ -15,7 +15,7 @@ namespace Audio
     /// @return Size of decoded data written to dst in bytes
     extern "C" auto ADPCMUnCompWrite8bit_8bit(const void *data, uint8_t *dst[2], LinearResamplerData *resamplerData) -> uint32_t;
 
-    /// @brief Get stored uncompressed size of sample data after decoding and truncating to 8-bit. Written in ARMv4 assembler
+    /// @brief Get stored uncompressed size of sample data after decoding and truncating to 8-bit
     /// @param data Pointer to ADPCM data
     /// @note Only sample depths of (8, 16, 24, 32) are supported!
     extern "C" auto ADPCMUnCompGetSize_8bit(const void *data) -> uint32_t;
